@@ -1,4 +1,4 @@
-# Voces del navegador · Don Quijote
+# Voces del navegador
 
 Página web que usa la API `SpeechSynthesis` del navegador para leer en voz alta un texto editable, permitiendo escoger entre las voces instaladas en el sistema.
 
@@ -45,8 +45,8 @@ El texto y la voz elegida se guardan en `localStorage`, de modo que se restauran
 
 | Clave               | Contenido                              |
 | ------------------- | -------------------------------------- |
-| `voz-quijote:texto` | Contenido actual de la textarea        |
-| `voz-quijote:voz`   | JSON con `name` y `lang` de la voz     |
+| `voz:texto` | Contenido actual de la textarea        |
+| `voz:voz`   | JSON con `name` y `lang` de la voz     |
 
 - El texto se guarda en cada pulsación de tecla.
 - La voz se guarda al cambiar la selección. Si esa voz ya no existe en el sistema, se mantiene el placeholder y el botón queda deshabilitado hasta elegir otra.
