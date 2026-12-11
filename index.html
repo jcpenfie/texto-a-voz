@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voces del navegador</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card">
+    <span class="eyebrow">Speech Synthesis</span>
+    <h1>Escucha el texto</h1>
+
+    <label class="field-label" for="textInput">Texto</label>
+    <textarea id="textInput" rows="4" spellcheck="false">Y, viéndole don Quijote de aquella manera, con muestras de tanta tristeza, le dijo: Sábete, </textarea>
+
+    <label class="field-label" for="voiceSelect">Voz</label>
+    <select id="voiceSelect" aria-label="Selecciona una voz"></select>
+
+    <button id="speakBtn" type="button" disabled>Escuchar</button>
+  </main>
+
+  <script>
+    const synth = window.speechSynthesis;
+    const voiceSelect = document.querySelector("select");
+    const speakBtn = document.getElementById("speakBtn");
+    const textInput = document.getElementById("textInput");
+
+    const STORAGE_KEYS = {
+      text: "voz-quijote:texto",
+      voice: "voz-quijote:voz",
+    };
+
+    let voices = [];
+    let savedVoice = null;
+
+    function readSetting(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }
+
+    function saveSetting(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+        /* Almacenamiento no disponible (modo privado, permisos, etc.) */
+      }
+    }
+
+    function populateVoiceList() {
+      voices = synth.getVoices();
+      voiceSelect.innerHTML = "";
+
+      const placeholder = document.createElement("option");
+      placeholder.textContent = "Selecciona una voz…";
+      placeholder.value = "";
+      placeholder.disabled = true;
+      placeholder.selected = true;
+      voiceSelect.appendChild(placeholder);
+
+      for (const voice of voices) {
+        const option = document.createElement("option");
+        option.textContent = `${voice.name} (${voice.lang})`;
+
+        if (voice.default) {
+          option.textContent += " — DEFAULT";
+        }
+
+        option.setAttribute("data-lang", voice.lang);
+        option.setAttribute("data-name", voice.name);
+        voiceSelect.appendChild(option);
+      }
+
+      restoreSavedVoice();
+      updateButtonState();
+    }
+
+    function restoreSavedVoice() {
+      if (!savedVoice) return;
+
+      const option = Array.from(voiceSelect.options).find(
+        (opt) =>
+          opt.dataset.name === savedVoice.name &&
+          opt.dataset.lang === savedVoice.lang
+      );
+
+      if (option) {
+        option.selected = true;
+      }
+    }
+
+    function updateButtonState() {
+      speakBtn.disabled = !voiceSelect.value || !textInput.value.trim();
+    }
+
+    // Restaurar valores guardados por el usuario
+    const savedText = readSetting(STORAGE_KEYS.text);
+    if (savedText !== null) {
+      textInput.value = savedText;
+    }
+
+    try {
+      const rawVoice = readSetting(STORAGE_KEYS.voice);
+      if (rawVoice) savedVoice = JSON.parse(rawVoice);
+    } catch {
+      savedVoice = null;
+    }
+
+    populateVoiceList();
+    if (speechSynthesis.onvoiceschanged !== undefined) {
+      speechSynthesis.onvoiceschanged = populateVoiceList;
+    }
+
+    voiceSelect.onchange = () => {
+      synth.cancel();
+
+      const selected = voiceSelect.selectedOptions[0];
+      if (selected && selected.dataset.name) {
+        savedVoice = {
+          name: selected.dataset.name,
+          lang: selected.dataset.lang,
+        };
+        saveSetting(STORAGE_KEYS.voice, JSON.stringify(savedVoice));
+      }
+
+      updateButtonState();
+    };
+
+    textInput.oninput = () => {
+      synth.cancel();
+      saveSetting(STORAGE_KEYS.text, textInput.value);
+      updateButtonState();
+    };
+
+    speakBtn.onclick = () => {
+      synth.cancel();
+
+      const utterThis = new SpeechSynthesisUtterance(textInput.value.trim());
+      const selectedOption =
+        voiceSelect.selectedOptions[0].getAttribute("data-name");
+      utterThis.voice = voices.find((v) => v.name === selectedOption);
+      synth.speak(utterThis);
+    };
+  </script>
+</body>
+</html>
