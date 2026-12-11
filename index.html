@@ -12,7 +12,10 @@
     <h1>Escucha el texto</h1>
 
     <label class="field-label" for="textInput">Texto</label>
-    <textarea id="textInput" rows="4" spellcheck="false">Y, viéndole don Quijote de aquella manera, con muestras de tanta tristeza, le dijo: Sábete, </textarea>
+    <div class="text-wrap">
+      <textarea id="textInput" rows="4" spellcheck="false">Y, viéndole don Quijote de aquella manera, con muestras de tanta tristeza, le dijo: Sábete, </textarea>
+      <div id="preview" class="preview" hidden aria-hidden="true"></div>
+    </div>
 
     <label class="field-label" for="voiceSelect">Voz</label>
     <select id="voiceSelect" aria-label="Selecciona una voz"></select>
@@ -25,6 +28,7 @@
     const voiceSelect = document.querySelector("select");
     const speakBtn = document.getElementById("speakBtn");
     const textInput = document.getElementById("textInput");
+    const preview = document.getElementById("preview");
 
     const STORAGE_KEYS = {
       text: "voz-quijote:texto",
@@ -33,6 +37,16 @@
 
     let voices = [];
     let savedVoice = null;
+    let currentUtterance = null;
+    let wordSpans = [];
+    let wordSchedule = [];
+    let highlightTimer = null;
+    let speechStartAt = 0;
+    let lastWordEventAt = 0;
+    let lastWordIndex = -1;
+    let lastBoundary = null;
+    let pacing = 1;
+    let sawWordEvent = false;
 
     function readSetting(key) {
       try {
@@ -96,6 +110,146 @@
       speakBtn.disabled = !voiceSelect.value || !textInput.value.trim();
     }
 
+    function renderPreview(text) {
+      preview.innerHTML = "";
+      wordSpans = [];
+
+      const pattern = /\S+|\s+/g;
+      let match;
+
+      while ((match = pattern.exec(text)) !== null) {
+        const token = match[0];
+
+        if (/^\s+$/.test(token)) {
+          preview.appendChild(document.createTextNode(token));
+        } else {
+          const span = document.createElement("span");
+          span.textContent = token;
+          span.dataset.start = match.index;
+          span.dataset.end = match.index + token.length;
+          preview.appendChild(span);
+          wordSpans.push(span);
+        }
+      }
+
+      wordSchedule = buildWordSchedule();
+    }
+
+    // Duración aproximada de cada palabra (y pausas de puntuación) para los
+    // navegadores que no emiten eventos "boundary" con regularidad.
+    function buildWordSchedule() {
+      const msPerLetter = 1000 / 14;
+      let time = 0;
+
+      return wordSpans.map((span) => {
+        const text = span.textContent;
+        const letters = (text.match(/[\p{L}\p{N}]/gu) || []).length || 1;
+        let duration = Math.max(120, letters * msPerLetter);
+
+        if (/[,;:]$/.test(text)) duration += 220;
+        if (/[.?!…]$/.test(text)) duration += 450;
+
+        const entry = { start: time, end: time + duration };
+        time += duration;
+        return entry;
+      });
+    }
+
+    function highlightAt(charIndex) {
+      if (!wordSpans.length) return;
+
+      const target =
+        wordSpans.find(
+          (span) =>
+            Number(span.dataset.start) <= charIndex &&
+            charIndex < Number(span.dataset.end)
+        ) || wordSpans.find((span) => Number(span.dataset.start) >= charIndex);
+
+      wordSpans.forEach((span) =>
+        span.classList.toggle("active", span === target)
+      );
+
+      if (target) {
+        target.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function wordIndexAt(charIndex) {
+      for (let i = 0; i < wordSpans.length; i += 1) {
+        const start = Number(wordSpans[i].dataset.start);
+        const end = Number(wordSpans[i].dataset.end);
+
+        if (charIndex < end) {
+          return charIndex >= start ? i : Math.max(0, i - 1);
+        }
+      }
+
+      return wordSpans.length - 1;
+    }
+
+    function estimatedWordIndex(elapsed) {
+      if (!wordSchedule.length) return -1;
+
+      const scaled = elapsed / pacing;
+
+      for (let i = 0; i < wordSchedule.length; i += 1) {
+        if (scaled < wordSchedule[i].end) return i;
+      }
+
+      return wordSchedule.length - 1;
+    }
+
+    function stopHighlightGovernor() {
+      if (highlightTimer !== null) {
+        clearInterval(highlightTimer);
+        highlightTimer = null;
+      }
+    }
+
+    // Si los eventos "word" dejan de llegar, estima la posición según la
+    // duración aproximada de cada palabra y el ritmo observado.
+    function startHighlightGovernor(utterance) {
+      stopHighlightGovernor();
+
+      highlightTimer = setInterval(() => {
+        if (utterance !== currentUtterance) {
+          stopHighlightGovernor();
+          return;
+        }
+
+        if (!synth.speaking && !synth.pending) return;
+
+        const now = performance.now();
+
+        // Con eventos de palabra recientes, el motor manda
+        if (sawWordEvent && now - lastWordEventAt < 800) return;
+
+        const index = estimatedWordIndex(now - speechStartAt);
+
+        if (index >= 0 && index !== lastWordIndex) {
+          lastWordIndex = index;
+          highlightAt(Number(wordSpans[index].dataset.start));
+        }
+      }, 80);
+    }
+
+    function resetPreview(utterance) {
+      // Ignorar eventos tardíos de una reproducción ya reemplazada
+      if (utterance && utterance !== currentUtterance) return;
+
+      currentUtterance = null;
+      stopHighlightGovernor();
+      lastBoundary = null;
+      lastWordIndex = -1;
+      pacing = 1;
+      sawWordEvent = false;
+      wordSpans = [];
+      wordSchedule = [];
+      preview.innerHTML = "";
+      preview.hidden = true;
+      textInput.classList.remove("is-speaking");
+    }
+
     // Restaurar valores guardados por el usuario
     const savedText = readSetting(STORAGE_KEYS.text);
     if (savedText !== null) {
@@ -116,6 +270,7 @@
 
     voiceSelect.onchange = () => {
       synth.cancel();
+      resetPreview();
 
       const selected = voiceSelect.selectedOptions[0];
       if (selected && selected.dataset.name) {
@@ -131,18 +286,100 @@
 
     textInput.oninput = () => {
       synth.cancel();
+      resetPreview();
       saveSetting(STORAGE_KEYS.text, textInput.value);
       updateButtonState();
     };
 
     speakBtn.onclick = () => {
       synth.cancel();
+      resetPreview();
 
-      const utterThis = new SpeechSynthesisUtterance(textInput.value.trim());
+      const text = textInput.value;
+      if (!text.trim()) return;
+
+      const utterThis = new SpeechSynthesisUtterance(text);
+      currentUtterance = utterThis;
+      lastBoundary = null;
+      lastWordIndex = -1;
+      pacing = 1;
+
       const selectedOption =
         voiceSelect.selectedOptions[0].getAttribute("data-name");
       utterThis.voice = voices.find((v) => v.name === selectedOption);
+
+      // Mostrar la previsualización de inmediato (no depender de "start")
+      renderPreview(text);
+      textInput.classList.add("is-speaking");
+      preview.hidden = false;
+
+      utterThis.onstart = () => {
+        if (utterThis !== currentUtterance) return;
+
+        // Refrescar por si el panel se había reiniciado
+        if (preview.hidden) {
+          renderPreview(text);
+          textInput.classList.add("is-speaking");
+          preview.hidden = false;
+        }
+
+        speechStartAt = performance.now();
+        lastWordEventAt = speechStartAt;
+        lastWordIndex = 0;
+        sawWordEvent = false;
+
+        // Resaltar ya la primera palabra, sin esperar a ningún evento
+        highlightAt(0);
+
+        startHighlightGovernor(utterThis);
+      };
+
+      // El navegador avisa del índice de carácter al empezar cada palabra
+      utterThis.onboundary = (event) => {
+        if (utterThis !== currentUtterance) return;
+
+        // Los límites de frase no sirven para resaltar palabras
+        if (event.name && event.name !== "word") return;
+
+        const index = wordIndexAt(event.charIndex);
+        if (index < 0) return;
+
+        const now = performance.now();
+
+        // Ajustar la estimación con el ritmo real observado
+        if (lastBoundary && index > lastBoundary.index) {
+          const modelMs =
+            wordSchedule[index].start - wordSchedule[lastBoundary.index].start;
+          const realMs = now - lastBoundary.at;
+
+          if (modelMs > 150 && realMs > 150) {
+            const ratio = realMs / modelMs;
+            pacing = Math.min(2.2, Math.max(0.5, pacing * 0.7 + ratio * 0.3));
+          }
+        }
+
+        lastBoundary = { index, at: now };
+        lastWordEventAt = now;
+        lastWordIndex = index;
+        sawWordEvent = true;
+        highlightAt(Number(wordSpans[index].dataset.start));
+      };
+
+      utterThis.onend = () => resetPreview(utterThis);
+      utterThis.onerror = () => resetPreview(utterThis);
+
       synth.speak(utterThis);
+
+      // Si el navegador no arranca la síntesis, devolver la textarea
+      setTimeout(() => {
+        if (
+          utterThis === currentUtterance &&
+          !synth.speaking &&
+          !synth.pending
+        ) {
+          resetPreview(utterThis);
+        }
+      }, 1500);
     };
   </script>
 </body>

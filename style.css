@@ -57,10 +57,15 @@ h1 {
   line-height: 1.2;
 }
 
-textarea {
+.text-wrap {
+  position: relative;
+  margin-bottom: 20px;
+}
+
+textarea,
+.preview {
   width: 100%;
   min-height: 110px;
-  margin-bottom: 20px;
   padding: 14px 16px;
   font-family: Georgia, "Times New Roman", serif;
   font-size: 1rem;
@@ -70,9 +75,43 @@ textarea {
   background: rgba(13, 19, 33, 0.75);
   border: 1px solid var(--border);
   border-radius: 12px;
-  resize: vertical;
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+textarea {
+  display: block;
+  resize: vertical;
+}
+
+/* El texto del textarea se oculta mientras se pinta la previsualización
+   encima, de modo que la caja mantiene su tamaño y no hay saltos. */
+textarea.is-speaking {
+  color: transparent;
+  caret-color: transparent;
+  user-select: none;
+  pointer-events: none;
+}
+
+.preview {
+  position: absolute;
+  inset: 1px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  background: transparent;
+  border-color: transparent;
+}
+
+.preview[hidden] {
+  display: none;
+}
+
+.preview .active {
+  color: #1a1303;
+  background: var(--accent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 textarea::placeholder {

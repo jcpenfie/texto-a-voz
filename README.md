@@ -27,6 +27,17 @@ voz-quijote/
 - Al cambiar de voz o editar el texto se cancela la reproducción en curso (`speechSynthesis.cancel()`).
 - El botón **Escuchar** crea un `SpeechSynthesisUtterance` con el contenido de la textarea y le asigna la voz seleccionada.
 - El botón permanece deshabilitado hasta que haya una voz elegida y un texto no vacío.
+- Mientras se reproduce, un panel de previsualización sustituye a la textarea y resalta la palabra que se está pronunciando.
+
+## Resaltado de palabras
+
+- Al pulsar **Escuchar**, el texto se divide en palabras y espacios; cada palabra se envuelve en un `<span>` con sus índices de inicio y fin dentro del texto.
+- El panel de previsualización se muestra inmediatamente al pulsar el botón, sin esperar al evento `start`, y se superpone a la textarea (cuyo texto se oculta temporalmente), de modo que la caja conserva su tamaño y no hay saltos de maquetación.
+- El evento `boundary` del `SpeechSynthesisUtterance` indica en qué carácter empieza cada palabra (`event.charIndex`). Solo se aceptan los eventos de tipo `word`; los de tipo `sentence` se ignoran para que no salten al inicio de la frase.
+- La primera palabra se resalta en cuanto la locución arranca, sin esperar a ningún evento.
+- Si los eventos de palabra dejan de llegar (motores que solo emiten frases, eventos dispersos o navegadores sin `boundary`), un vigilante (cada 80 ms) estima la palabra actual combinando la duración aproximada de cada palabra, las pausas de puntuación y una calibración con el ritmo real observado entre eventos. El vigilante actúa desde el primer instante si aún no ha llegado ningún evento de palabra, y solo cede el control durante 800 ms tras un evento real.
+- Al llegar un evento de palabra real, su índice manda y corrige cualquier desviación de la estimación.
+- Al terminar, cancelar, cambiar de voz o si la síntesis no llega a arrancar, se restaura la textarea editable.
 
 ## Persistencia
 
